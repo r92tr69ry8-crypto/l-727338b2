@@ -2854,7 +2854,7 @@ function stepSound(dt) {
   const hot = !snd.on ? 0 : inn && intro.step < 2 && !STAGE ? mix(1, .5, sstep(0, .12, intro.p)) : tour.on && tour.fire ? .45 : 0; aim('fire', snd.fire.gain, Math.round(20 * S0.ember) / 20 * hot * .075, .5); if (hot && S0.ember > .1 && Math.random() < dt * (intro.holding && inn ? 6 : 3)) pop(c.currentTime, (.07 + .55 * Math.random() ** 4) * S0.ember * hot ** 1.3);
   if (snd.on && !inn) { const near = ty === 3 ? 1 - sstep(.10, .45, cam.h) : ty === 5 ? sstep(.45, .9, cam.h) * .6 : ty === 4 ? 1 : 0; if (near > .15) heart(.30 * near); }
 }
-const Keep = { base: null, t: 0, bt: 0, news: 0 }, Box = { url: '', id: '', key: null, n: 0, on: 0, busy: 0, again: 0, ok: 0 };
+const Keep = { base: null, t: 0, bt: 0, news: 0 }, Box = { url: '', id: '', key: null, n: 0, on: 0, busy: 0, again: 0, ok: 0, rev: 0, ready: null };
 const u64b = b => { let s = ''; for (let i = 0; i < b.length; i += 8192) s += String.fromCharCode(...b.subarray(i, i + 8192)); return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); };
 const both = (a, b) => [...new Set([...(a || []), ...(b || [])])], sorted = v => Array.isArray(v) ? v.map(sorted) : v && typeof v === 'object' ? Object.fromEntries(Object.keys(v).sort().map(k => [k, sorted(v[k])])) : v, sameAll = (a, b) => JSON.stringify(sorted(a)) === JSON.stringify(sorted(b));
 function joinWays(a, b) {
@@ -2884,18 +2884,21 @@ async function placeWrite() {
   clearTimeout(Keep.t); Keep.t = 0; if (PRIV) return; const o = placeAll(); let s = await placePack(o); for (const less of [q => ({ ...q, ways: { ...q.ways, of: {} } }), q => ({ ...q, opened: [], ways: { ...q.ways, of: {} } })]) if (s.length > 7000) s = await placePack(less(o)); if (s.length > 9000) return;
   try { const h = location.hash.replace(/&s=[^&]*/, '') + '&s=' + s; if (h !== location.hash) window.history.replaceState(window.history.state, '', h); } catch (e) { }
 }
-function placeSoon() { if (PRIV) return; if (!Keep.t) Keep.t = setTimeout(placeWrite, 1500); if (Box.on && !Keep.bt) Keep.bt = setTimeout(boxPut, 5000); }
-function placeNow() { if (Keep.t) placeWrite(); if (Keep.bt) boxPut(); }
+function placeSoon() { if (PRIV) return; if (!Keep.t) Keep.t = setTimeout(placeWrite, 1500); if (!Box.on) return; if (!Keep.bt) Keep.bt = setTimeout(() => boxPut(), 5000); boxReady(++Box.rev); }
+function placeNow() { if (Keep.t) placeWrite(); if (Keep.bt) boxPut(Box.ready); }
 async function boxOpen(k) {
   Box.url = LOCAL && Q.get('box') || MAN.safe || ''; if (!Box.url || PRIV) return; const h = async t => new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(t + k)));
   Box.id = [...await h('box name ')].slice(0, 16).map(x => x.toString(16).padStart(2, '0')).join(''); Box.key = await crypto.subtle.importKey('raw', await h('box key '), 'AES-GCM', false, ['encrypt', 'decrypt']); await boxTry();
 }
 async function boxTry() { const got = await boxCall(); if (got === undefined) { setTimeout(boxTry, 45000); return; } Box.on = 1; placeTake(got); if (!sameAll(got || {}, placeAll())) placeSoon(); }
-async function boxCall(o) {
-  const q = { i: Box.id, n: Box.n }; if (o) { const iv = crypto.getRandomValues(new Uint8Array(12)), c = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, Box.key, new TextEncoder().encode(await placePack(o)))), b = new Uint8Array(12 + c.length); b.set(iv); b.set(c, 12); q.v = u64b(b); }
+async function boxLock(o) { const iv = crypto.getRandomValues(new Uint8Array(12)), c = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, Box.key, new TextEncoder().encode(await placePack(o)))), b = new Uint8Array(12 + c.length); b.set(iv); b.set(c, 12); return u64b(b); }
+async function boxReady(t) { Box.ready = null; await pause(40); if (t !== Box.rev) return; const o = placeAll(), v = await boxLock(o); if (t === Box.rev) Box.ready = { o, v }; }
+async function boxCall(o, v) {
+  const q = { i: Box.id, n: Box.n }; if (o) q.v = v || await boxLock(o);
   try { const r = await Promise.race([fetch(o ? Box.url : Box.url + '?i=' + Box.id, o ? { method: 'POST', body: JSON.stringify(q), credentials: 'omit', keepalive: q.v.length < 60000 } : { credentials: 'omit', cache: 'no-store' }), pause(12000).then(() => { throw Error('late'); })]), a = await r.json(); if (typeof a.n !== 'number') return undefined; Box.n = a.n; if (a.ok) return o; if (!a.v) return null; const b = b64u(a.v); return await placeUnpack(new TextDecoder().decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b.subarray(0, 12) }, Box.key, b.subarray(12)))); } catch (e) { return undefined; }
 }
-async function boxPut() { clearTimeout(Keep.bt); Keep.bt = 0; if (Box.busy) { Box.again = 1; return; } Box.busy = 1; for (let k = 0; k < 3; k++) { const o = placeAll(), a = await boxCall(o); if (a === o) { Box.ok++; break; } if (a === undefined) { Keep.bt = setTimeout(boxPut, 20000 * (k + 1)); break; } placeTake(a); } Box.busy = 0; if (Box.again) { Box.again = 0; placeSoon(); } }
+function boxAfter(v) { try { fetch(Box.url, { method: 'POST', body: JSON.stringify({ i: Box.id, n: Box.n + 1, v }), credentials: 'omit', keepalive: v.length < 60000 }).catch(() => { }); } catch (e) { } }
+async function boxPut(r) { clearTimeout(Keep.bt); Keep.bt = 0; if (Box.busy) { Box.again = 1; if (r) boxAfter(r.v); return; } Box.busy = 1; for (let k = 0; k < 3; k++) { const p = k ? null : r, o = p ? p.o : placeAll(), a = await boxCall(o, p && p.v); if (a === o) { Box.ok++; break; } if (a === undefined) { Keep.bt = setTimeout(() => boxPut(), 20000 * (k + 1)); break; } placeTake(a); } Box.busy = 0; if (Box.again) { Box.again = 0; placeSoon(); } }
 function appIcon(b) { try { const n = 180, c = document.createElement('canvas'), x = c.getContext('2d'), s = b.width * .64, X = b.width * .497 - s / 2, Y = b.height * .510 - s / 2; c.width = c.height = n; x.fillStyle = '#05060c'; x.fillRect(0, 0, n, n); x.imageSmoothingQuality = 'high'; x.globalCompositeOperation = 'lighter'; x.drawImage(b, X, Y, s, s, 0, 0, n, n); x.globalAlpha = .45; x.drawImage(b, X, Y, s, s, 0, 0, n, n); const g = x.createRadialGradient(n / 2, n / 2, n * .47, n / 2, n / 2, n * .60); g.addColorStop(0, 'rgba(5,6,12,0)'); g.addColorStop(1, '#05060c'); x.globalAlpha = 1; x.globalCompositeOperation = 'source-over'; x.fillStyle = g; x.fillRect(0, 0, n, n); const u = c.toDataURL('image/png'); for (const rel of ['apple-touch-icon', 'icon']) { const l = document.createElement('link'); l.rel = rel; l.sizes = '180x180'; l.href = u; document.head.append(l); } } catch (e) { } }
 const Ways = (() => {
   const SIX = ['star', 'words', 'hearts', 'names', 'lily', 'lights'], FAR = 40, NEAR = 6;
